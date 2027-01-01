@@ -78,14 +78,22 @@ Métricas dos nodes, dashboards e alertas no Telegram. Prometheus e Grafana roda
 
 Consulte o guia completo em [observability/README.md](observability/README.md).
 
-### 5. Desligamento do cluster
+### 5. Desligamento
 
-Para desligar o cluster com segurança, os scripts param os agentes dos workers, depois o server do control plane, e só então desligam as placas.
+Para desligar com segurança, os scripts param os serviços antes de desligar as placas. No cluster, a ordem é: agentes dos workers, server do control plane e, só então, as placas. Na `monitor`: Grafana, Prometheus, túnel da Cloudflare e, por fim, a placa.
 
-| Script | Onde usar | Comando |
-| :--- | :--- | :--- |
-| `shutdown-k3s.sh` | Linux (bash) | `./shutdown-k3s.sh` |
-| `shutdown-k3s-posix.sh` | iSH no iPhone ou qualquer shell POSIX | `sh shutdown-k3s-posix.sh` |
+| Script | Desliga | Onde usar | Comando |
+| :--- | :--- | :--- | :--- |
+| `shutdown-k3s.sh` | Cluster | Linux (bash) | `./shutdown-k3s.sh` |
+| `shutdown-k3s-iphone.sh` | Cluster | iSH no iPhone | `sh shutdown-k3s-iphone.sh` |
+| `shutdown-monitor.sh` | Placa monitor | Linux (bash) | `./shutdown-monitor.sh` |
+| `shutdown-monitor-iphone.sh` | Placa monitor | iSH no iPhone | `sh shutdown-monitor-iphone.sh` |
+
+> [!TIP]
+> Para desligar tudo, comece pela `monitor` e depois desligue o cluster. Assim os alertas de "Node down" não são enviados.
+
+> [!NOTE]
+> Se só o cluster for desligado, a placa `monitor` continua ligada, envia ao Telegram o alerta "Node down" de cada node e o repete a cada 1h até o cluster voltar.
 
 ## Conclusão
 

@@ -6,25 +6,17 @@ USER="k3s"
 
 echo "Iniciando desligamento gracefully..."
 
-# 1. Para o Grafana no control plane (evita alertas de serviço parado durante o desligamento)
-echo "Parando Grafana em $MASTER..."
-ssh $USER@$MASTER "sudo systemctl stop grafana-server"
-
-# 2. Para o Prometheus no control plane (grava o banco de métricas no SD de forma limpa)
-echo "Parando Prometheus em $MASTER..."
-ssh $USER@$MASTER "sudo systemctl stop prometheus && sync"
-
-# 3. Encerra os agentes k3s dos Workers
+# 1. Encerra os agentes k3s dos Workers
 for node in "${WORKERS[@]}"; do
   echo "Parando k3s-agent em $node..."
   ssh $USER@$node "sudo systemctl stop k3s-agent && sync"
 done
 
-# 4. Encerra o k3s do Control Plane
+# 2. Encerra o k3s do Control Plane
 echo "Parando k3s server em $MASTER..."
 ssh $USER@$MASTER "sudo systemctl stop k3s && sync"
 
-# 5. Desliga as PIs
+# 3. Desliga as PIs
 for node in "${WORKERS[@]}" "$MASTER"; do
     echo "Desligando $node..."
     ssh $USER@$node "sudo shutdown -h now"
