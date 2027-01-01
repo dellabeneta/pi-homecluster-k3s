@@ -1,0 +1,12 @@
+# Placa dedicada à observabilidade, fora do cluster K3s.
+# Fica separada do inventory.yml da raiz para que os playbooks de preparação
+# do cluster (playbooks/) nunca a atinjam. Usar junto com o da raiz:
+#   ansible-playbook -i inventory.yml -i observability/inventory.yml <playbook>
+all:
+  children:
+    monitor:
+      hosts:
+        monitor-pi:
+          ansible_host: 192.168.18.246
+          ansible_user: della
+          hostname: monitor

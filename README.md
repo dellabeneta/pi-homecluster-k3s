@@ -67,13 +67,14 @@ A partir deste momento toda a configuração é feita via Ansible. Acesse o dire
 
 ### 4. Observabilidade (opcional)
 
-Métricas dos nodes, dashboards e alertas no Telegram. A stack roda direto nos hosts, fora do K3s, para continuar funcionando mesmo se o cluster cair. Este passo é independente e pode ser executado a qualquer momento após o cluster estar operacional.
+Métricas dos nodes, dashboards e alertas no Telegram. Prometheus e Grafana rodam numa placa separada, a `monitor`, fora do cluster, para continuar funcionando mesmo com ele desligado. Este passo é independente e pode ser executado a qualquer momento após o cluster estar operacional.
 
 | Componente | Onde roda | Papel |
 | :--- | :--- | :--- |
-| node_exporter | Todos os nodes | Coleta CPU, RAM, disco, rede, temperatura e estado dos serviços |
-| Prometheus | Control plane | Busca e armazena as métricas |
-| Grafana | Control plane | Dashboards e alertas no Telegram |
+| node_exporter | Todos os nodes e a placa monitor | Coleta CPU, RAM, disco, rede, temperatura e estado dos serviços |
+| Prometheus | Placa monitor | Busca e armazena as métricas |
+| Grafana | Placa monitor | Dashboards e alertas no Telegram |
+| cloudflared | Placa monitor | Acesso externo ao Grafana |
 
 Consulte o guia completo em [observability/README.md](observability/README.md).
 

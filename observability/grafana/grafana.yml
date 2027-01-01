@@ -1,13 +1,12 @@
 ---
-# Instala o Grafana OSS no control plane (fora do K3s) via repositório APT oficial.
+# Instala o Grafana OSS na placa monitor (fora do cluster K3s) via repositório APT oficial.
 # Datasource (Prometheus) e dashboard (Node Exporter Full) são provisionados como
 # arquivos: o Grafana sobe pronto, sem configuração manual pela interface.
-# Interface web em http://<ip-do-controlplane>:3000 (primeiro login: admin/admin).
+# Interface web em http://<ip-do-monitor>:3000 (primeiro login: admin/admin).
 
-- name: Install Grafana on control plane
-  hosts: control_plane
+- name: Install Grafana on monitor
+  hosts: monitor
   become: true
-  remote_user: k3s
   vars_files:
     - vars/telegram_vault.yml
   vars:
@@ -223,11 +222,14 @@
         mode: "0755"
 
     # Desliga telemetria e checagem de updates (o playbook controla a versão).
+    # TimeoutStartSec: no primeiro boot o Grafana cria o banco, o que é lento no Pi 2
+    # e pode passar do limite padrão de 90s do systemd.
     - name: Configure grafana-server environment
       ansible.builtin.copy:
         dest: /etc/systemd/system/grafana-server.service.d/override.conf
         content: |
           [Service]
+          TimeoutStartSec=600
           Environment=GF_SERVER_HTTP_PORT={{ grafana_port }}
           Environment=GF_SERVER_ROOT_URL={{ grafana_root_url }}
           Environment=GF_ANALYTICS_REPORTING_ENABLED=false
@@ -267,7 +269,7 @@
             return_content: true
           register: grafana_health
           until: grafana_health.status == 200 and grafana_health.json.database == "ok"
-          retries: 24
+          retries: 60
           delay: 5
 
         - name: Confirm status

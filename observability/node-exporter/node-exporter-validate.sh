@@ -8,8 +8,8 @@
 # Variaveis
 # ==========================================
 
-INVENTORY="inventory.yml"
-NODES=$(grep 'ansible_host:' "$INVENTORY" | awk '{print $2}')
+INVENTORIES="inventory.yml observability/inventory.yml"
+NODES=$(grep -h 'ansible_host:' $INVENTORIES | awk '{print $2}')
 KEY="$HOME/.ssh/id_ed25519"
 PORT=9100
 PASS=0
@@ -19,9 +19,11 @@ FAIL=0
 # Funcoes
 # ==========================================
 
+# Usa o ansible_user do inventario quando definido; senao, k3s
 ssh_run() {
+    SSH_USER=$(grep -h -A1 "ansible_host: $1\$" $INVENTORIES | awk '/ansible_user:/ {print $2}')
     ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
-        -i $KEY k3s@$1 "$2" 2>/dev/null
+        -i $KEY ${SSH_USER:-k3s}@$1 "$2" 2>/dev/null
 }
 
 check() {

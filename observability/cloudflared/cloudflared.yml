@@ -1,0 +1,165 @@
+---
+# Instala o cloudflared como serviço systemd na placa monitor (fora do cluster K3s).
+# Túnel próprio (pi-homecluster-monitor), independente do túnel do cluster: o Grafana
+# continua acessível pela internet mesmo com o cluster desligado.
+# Os endereços publicados (hostname -> serviço) são configurados no painel da Cloudflare.
+
+- name: Install cloudflared on monitor
+  hosts: monitor
+  become: true
+  vars_files:
+    - vars/cloudflared_vault.yml
+  vars:
+    cloudflared_version: "2026.12.2"
+    # Endpoint local de saúde e métricas (não exposto na rede)
+    cloudflared_metrics_address: "127.0.0.1:20241"
+
+  handlers:
+    - name: Restart cloudflared
+      ansible.builtin.systemd:
+        name: cloudflared
+        daemon_reload: true
+        state: restarted
+      when: not ansible_check_mode
+
+  tasks:
+    # ========================================
+    # Repositório e pacote
+    # ========================================
+
+    - name: Download Cloudflare APT signing key
+      ansible.builtin.get_url:
+        url: https://pkg.cloudflare.com/cloudflare-main.gpg
+        dest: /etc/apt/keyrings/cloudflare-main.gpg
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Add cloudflared APT repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/cloudflared.sources
+        content: |
+          Types: deb
+          URIs: https://pkg.cloudflare.com/cloudflared
+          Suites: any
+          Components: main
+          Signed-By: /etc/apt/keyrings/cloudflare-main.gpg
+        owner: root
+        group: root
+        mode: "0644"
+      register: cloudflared_repo
+
+    # Versão fixada e pacote em hold, como no Grafana. Para atualizar, troque
+    # cloudflared_version e rode o playbook.
+    - name: Install cloudflared package
+      ansible.builtin.apt:
+        name: "cloudflared={{ cloudflared_version }}"
+        state: present
+        update_cache: "{{ cloudflared_repo.changed }}"
+        allow_change_held_packages: true
+      when: not (ansible_check_mode and cloudflared_repo.changed)
+      notify: Restart cloudflared
+
+    - name: Hold cloudflared package version
+      ansible.builtin.dpkg_selections:
+        name: cloudflared
+        selection: hold
+      when: not (ansible_check_mode and cloudflared_repo.changed)
+
+    # ========================================
+    # Usuário, token e serviço
+    # ========================================
+
+    - name: Create cloudflared system user
+      ansible.builtin.user:
+        name: cloudflared
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Create config directory
+      ansible.builtin.file:
+        path: /etc/cloudflared
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    # O token vem do vault (vars/cloudflared_vault.yml) e fica num arquivo lido só pelo
+    # root, em vez da linha de comando, onde apareceria para qualquer usuário no "ps".
+    - name: Create tunnel token file
+      ansible.builtin.copy:
+        dest: /etc/cloudflared/token.env
+        content: |
+          TUNNEL_TOKEN={{ cloudflared_tunnel_token }}
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      diff: false
+      notify: Restart cloudflared
+
+    - name: Create cloudflared systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/cloudflared.service
+        content: |
+          [Unit]
+          Description=Cloudflare Tunnel
+          Documentation=https://developers.cloudflare.com/cloudflare-one/
+          Wants=network-online.target
+          After=network-online.target
+
+          [Service]
+          Type=notify
+          TimeoutStartSec=60
+          User=cloudflared
+          Group=cloudflared
+          EnvironmentFile=/etc/cloudflared/token.env
+          ExecStart=/usr/bin/cloudflared --no-autoupdate --metrics {{ cloudflared_metrics_address }} tunnel run
+          Restart=on-failure
+          RestartSec=5
+          NoNewPrivileges=true
+          ProtectSystem=full
+          ProtectHome=true
+
+          [Install]
+          WantedBy=multi-user.target
+        owner: root
+        group: root
+        mode: "0644"
+      register: cloudflared_unit
+      notify: Restart cloudflared
+
+    # No check mode a unit não é gravada de verdade, então na primeira
+    # instalação o systemd ainda não conhece o serviço.
+    - name: Enable and start cloudflared
+      ansible.builtin.systemd:
+        name: cloudflared
+        daemon_reload: true
+        enabled: true
+        state: started
+      when: not (ansible_check_mode and cloudflared_unit.changed)
+
+    - name: Apply pending restarts
+      ansible.builtin.meta: flush_handlers
+
+    # ========================================
+    # Validação
+    # ========================================
+
+    - name: Verify (skipped in check mode)
+      when: not ansible_check_mode
+      block:
+        # /ready só responde 200 com ao menos uma conexão ativa com a Cloudflare
+        - name: Wait for tunnel to connect
+          ansible.builtin.uri:
+            url: "http://{{ cloudflared_metrics_address }}/ready"
+            return_content: true
+          register: cloudflared_ready
+          until: cloudflared_ready.status == 200
+          retries: 12
+          delay: 5
+
+        - name: Confirm status
+          ansible.builtin.debug:
+            msg: "cloudflared {{ cloudflared_version }} conectado, {{ (cloudflared_ready.content | from_json).readyConnections }} conexões ativas"

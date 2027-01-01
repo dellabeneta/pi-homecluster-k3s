@@ -1,12 +1,11 @@
 ---
-# Instala o Prometheus como serviço systemd no control plane (fora do K3s).
+# Instala o Prometheus como serviço systemd na placa monitor (fora do cluster K3s).
 # Faz o scrape do node_exporter de todos os nodes do inventário.
-# Interface web e API em http://<ip-do-controlplane>:9090
+# Interface web e API em http://<ip-do-monitor>:9090
 
-- name: Install Prometheus on control plane
-  hosts: control_plane
+- name: Install Prometheus on monitor
+  hosts: monitor
   become: true
-  remote_user: k3s
   vars:
     prometheus_version: "3.15.0"
     prometheus_arch: "{{ {'aarch64': 'arm64', 'armv7l': 'armv7', 'x86_64': 'amd64'}[ansible_facts['architecture']] }}"
@@ -46,26 +45,27 @@
       failed_when: false
       check_mode: false
 
+    # /var/tmp fica em disco; na placa monitor o /tmp é RAM e o pacote extraído quase a esgota.
     - name: Install Prometheus binaries
       when: prometheus_version not in (prometheus_installed.stdout | default('')) + (prometheus_installed.stderr | default(''))
       block:
         - name: Download Prometheus release (checksum verified)
           ansible.builtin.get_url:
             url: "{{ prometheus_url }}/{{ prometheus_release }}.tar.gz"
-            dest: "/tmp/{{ prometheus_release }}.tar.gz"
+            dest: "/var/tmp/{{ prometheus_release }}.tar.gz"
             checksum: "sha256:{{ prometheus_url }}/sha256sums.txt"
             mode: "0644"
 
         - name: Extract Prometheus release
           ansible.builtin.unarchive:
-            src: "/tmp/{{ prometheus_release }}.tar.gz"
-            dest: /tmp
+            src: "/var/tmp/{{ prometheus_release }}.tar.gz"
+            dest: /var/tmp
             remote_src: true
           when: not ansible_check_mode
 
         - name: Copy prometheus and promtool to /usr/local/bin
           ansible.builtin.copy:
-            src: "/tmp/{{ prometheus_release }}/{{ item }}"
+            src: "/var/tmp/{{ prometheus_release }}/{{ item }}"
             dest: "/usr/local/bin/{{ item }}"
             remote_src: true
             owner: root
@@ -82,8 +82,8 @@
             path: "{{ item }}"
             state: absent
           loop:
-            - "/tmp/{{ prometheus_release }}.tar.gz"
-            - "/tmp/{{ prometheus_release }}"
+            - "/var/tmp/{{ prometheus_release }}.tar.gz"
+            - "/var/tmp/{{ prometheus_release }}"
 
     # ========================================
     # Usuário e diretórios

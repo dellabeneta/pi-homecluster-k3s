@@ -1,6 +1,6 @@
 #!/bin/bash
 # Validador do prometheus.yml.
-# Verifica via SSH se o serviço está ativo no control plane e, a partir desta
+# Verifica via SSH se o serviço está ativo na placa monitor e, a partir desta
 # máquina, se a API responde e se cada node_exporter está sendo coletado (up).
 # Deve ser executado da raiz do projeto.
 
@@ -8,12 +8,13 @@
 # Variaveis
 # ==========================================
 
-INVENTORY="inventory.yml"
-CONTROLPLANE=$(grep -A1 'controlplane:' "$INVENTORY" | grep 'ansible_host:' | awk '{print $2}' | head -1)
-HOSTNAMES=$(grep 'hostname:' "$INVENTORY" | awk '{print $2}')
+MONITOR_INVENTORY="observability/inventory.yml"
+MONITOR=$(grep 'ansible_host:' "$MONITOR_INVENTORY" | awk '{print $2}' | head -1)
+MONITOR_USER=$(grep 'ansible_user:' "$MONITOR_INVENTORY" | awk '{print $2}' | head -1)
+HOSTNAMES=$(grep -h 'hostname:' inventory.yml "$MONITOR_INVENTORY" | awk '{print $2}')
 KEY="$HOME/.ssh/id_ed25519"
 PORT=9090
-API="http://$CONTROLPLANE:$PORT/api/v1"
+API="http://$MONITOR:$PORT/api/v1"
 PASS=0
 FAIL=0
 
@@ -23,7 +24,7 @@ FAIL=0
 
 ssh_run() {
     ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no \
-        -i $KEY k3s@$1 "$2" 2>/dev/null
+        -i $KEY $MONITOR_USER@$1 "$2" 2>/dev/null
 }
 
 check() {
@@ -52,18 +53,18 @@ echo "  Validacao Prometheus"
 echo "========================================"
 
 echo ""
-echo "--- Control Plane: $CONTROLPLANE ---"
+echo "--- Monitor: $MONITOR ---"
 
-SERVICE=$(ssh_run $CONTROLPLANE "systemctl is-active prometheus")
+SERVICE=$(ssh_run $MONITOR "systemctl is-active prometheus")
 check "Servico prometheus ativo" "$SERVICE" "active"
 
-ENABLED=$(ssh_run $CONTROLPLANE "systemctl is-enabled prometheus")
+ENABLED=$(ssh_run $MONITOR "systemctl is-enabled prometheus")
 check "Servico habilitado no boot" "$ENABLED" "enabled"
 
-CONFIG=$(ssh_run $CONTROLPLANE "sudo promtool check config /etc/prometheus/prometheus.yml 2>&1")
+CONFIG=$(ssh_run $MONITOR "sudo promtool check config /etc/prometheus/prometheus.yml 2>&1")
 check "Configuracao valida (promtool)" "$CONFIG" "SUCCESS"
 
-READY=$(curl -s --max-time 5 "http://$CONTROLPLANE:$PORT/-/ready")
+READY=$(curl -s --max-time 5 "http://$MONITOR:$PORT/-/ready")
 check "API acessivel pela rede" "$READY" "Ready"
 
 # ==========================================
