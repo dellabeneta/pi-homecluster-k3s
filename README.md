@@ -78,8 +78,6 @@ Métricas dos nodes, dashboards e alertas no Telegram. Prometheus e Grafana roda
 
 Consulte o guia completo em [observability/README.md](observability/README.md).
 
-A stack anterior, baseada em Netdata, está desativada e guardada em [monitoring-old/](monitoring-old/README.md).
-
 ### 5. Desligamento do cluster
 
 Para desligar o cluster com segurança, os scripts param os agentes dos workers, depois o server do control plane, e só então desligam as placas.
