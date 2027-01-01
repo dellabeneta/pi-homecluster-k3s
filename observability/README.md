@@ -1,12 +1,26 @@
 # Observability
 
-Stack de observabilidade dos nodes do cluster: **node_exporter + Prometheus + Grafana**, com alertas no Telegram. Tudo roda direto nos hosts como serviço systemd, fora do K3s, para continuar funcionando mesmo se o cluster cair.
+Stack de observabilidade dos nodes do cluster: **node_exporter + Prometheus + Grafana**, com alertas no Telegram. Prometheus, Grafana e o túnel de acesso externo rodam numa placa dedicada (`monitor`), fora do K3s, para continuar funcionando mesmo com o cluster desligado. Tudo roda direto nos hosts como serviço systemd.
+
+A placa `monitor` fica em `observability/inventory.yml`, separada do `inventory.yml` da raiz, para que os playbooks de preparação do cluster nunca a atinjam.
 
 | Componente | Versão | Onde roda | Porta | Papel |
 | :--- | :--- | :--- | :--- | :--- |
-| node_exporter | 1.12.1 | Todos os nodes | 9100 | Expõe as métricas de cada host |
-| Prometheus | 3.15.0 | Control plane | 9090 | Busca as métricas a cada 15s e armazena |
-| Grafana | 13.2.3 | Control plane | 3000 | Dashboards e alertas |
+| node_exporter | 1.12.1 | Todos os nodes e a placa monitor | 9100 | Expõe as métricas de cada host |
+| Prometheus | 3.15.0 | Placa monitor | 9090 | Busca as métricas a cada 15s e armazena |
+| Grafana | 13.2.3 | Placa monitor | 3000 | Dashboards e alertas |
+| cloudflared | 2026.12.2 | Placa monitor | – | Túnel próprio para acesso externo ao Grafana |
+
+## Pré-requisito: placa monitor
+
+A placa não passa pelos playbooks de preparação do cluster. Antes da instalação, ela precisa de:
+
+| Requisito | Detalhe |
+| :--- | :--- |
+| Sistema | Debian ou Raspberry Pi OS, com Python 3 |
+| IP fixo | O mesmo definido em `ansible_host`, no `observability/inventory.yml` |
+| Acesso SSH por chave | Com o usuário definido em `ansible_user`, no mesmo arquivo |
+| Sudo sem senha | Para esse mesmo usuário |
 
 ## Pré-requisito: credenciais do Telegram
 
@@ -30,7 +44,21 @@ telegram_chat_id: "CHAT_ID"
 ```
 
 > [!IMPORTANT]
-> Guarde uma cópia do `.vault_pass` em local seguro. Sem ele, o vault não pode ser lido.
+> Guarde uma cópia do `.vault_pass` em local seguro. Ele abre os dois vaults, Telegram e Cloudflare: se a senha se perder ou for trocada por uma nova, os dois arquivos precisam ser recriados.
+
+## Pré-requisito: token do Cloudflare Tunnel
+
+O túnel `pi-homecluster-monitor` é criado no painel da Cloudflare, e o endereço `grafana.dellabeneta.com` aponta nele para `http://localhost:3000`. O token fica em `cloudflared/vars/cloudflared_vault.yml`, com a mesma senha de vault:
+
+```bash
+ansible-vault create observability/cloudflared/vars/cloudflared_vault.yml --vault-password-file .vault_pass
+```
+
+Conteúdo do vault:
+
+```yaml
+cloudflared_tunnel_token: "TOKEN_DO_TUNEL"
+```
 
 ## Instalação
 
@@ -38,9 +66,10 @@ Execute a partir da raiz do projeto, nesta ordem. Cada componente tem um script 
 
 | Ordem | Componente | Comando | Validação |
 | :--- | :--- | :--- | :--- |
-| **Passo 1** | node_exporter | `ansible-playbook -i inventory.yml observability/node-exporter/node-exporter.yml` | `./observability/node-exporter/node-exporter-validate.sh` |
-| **Passo 2** | Prometheus | `ansible-playbook -i inventory.yml observability/prometheus/prometheus.yml` | `./observability/prometheus/prometheus-validate.sh` |
-| **Passo 3** | Grafana | `ansible-playbook -i inventory.yml observability/grafana/grafana.yml --vault-password-file .vault_pass` | `./observability/grafana/grafana-validate.sh` |
+| **Passo 1** | node_exporter | `ansible-playbook -i inventory.yml -i observability/inventory.yml observability/node-exporter/node-exporter.yml` | `./observability/node-exporter/node-exporter-validate.sh` |
+| **Passo 2** | Prometheus | `ansible-playbook -i inventory.yml -i observability/inventory.yml observability/prometheus/prometheus.yml` | `./observability/prometheus/prometheus-validate.sh` |
+| **Passo 3** | Grafana | `ansible-playbook -i inventory.yml -i observability/inventory.yml observability/grafana/grafana.yml --vault-password-file .vault_pass` | `./observability/grafana/grafana-validate.sh` |
+| **Passo 4** | cloudflared | `ansible-playbook -i inventory.yml -i observability/inventory.yml observability/cloudflared/cloudflared.yml --vault-password-file .vault_pass` | `./observability/cloudflared/cloudflared-validate.sh` |
 
 Todos os playbooks aceitam `--check --diff` para simular sem alterar nada, e podem ser executados novamente sem efeito colateral.
 
@@ -49,10 +78,10 @@ Todos os playbooks aceitam `--check --diff` para simular sem alterar nada, e pod
 | Endereço | Uso |
 | :--- | :--- |
 | `https://grafana.dellabeneta.com` | Grafana pela internet, via Cloudflare Tunnel + Access |
-| `http://<ip-do-controlplane>:3000` | Grafana na rede local |
-| `http://<ip-do-controlplane>:9090` | Interface do Prometheus (targets e consultas PromQL) |
+| `http://<ip-do-monitor>:3000` | Grafana na rede local |
+| `http://<ip-do-monitor>:9090` | Interface do Prometheus (targets e consultas PromQL) |
 
-No primeiro login do Grafana o usuário é `admin` / `admin`, e a troca de senha é obrigatória.
+No primeiro login do Grafana o usuário é `admin` / `admin`, e a troca de senha é obrigatória. Faça isso pela rede local, antes de publicar o endereço na Cloudflare.
 
 | Dashboard | Conteúdo |
 | :--- | :--- |
@@ -83,13 +112,14 @@ Enviados ao Telegram pelo bot configurado no vault. Critical repete a cada 1h en
 
 | Tarefa | Como |
 | :--- | :--- |
-| Atualizar versões | Trocar a variável de versão no topo do playbook (`node_exporter_version`, `prometheus_version`, `grafana_version`) e executar de novo. O Grafana fica em hold no APT, então um `apt upgrade` não o atualiza sozinho |
+| Atualizar versões | Trocar a variável de versão no topo do playbook (`node_exporter_version`, `prometheus_version`, `grafana_version`, `cloudflared_version`) e executar de novo. Grafana e cloudflared ficam em hold no APT, então um `apt upgrade` não os atualiza sozinho |
 | Alterar dashboards | Editar o JSON em `grafana/dashboards/` e executar o playbook do Grafana. Os dashboards são provisionados como arquivo e não podem ser salvos pela interface: o repositório é a fonte da verdade |
 | Alterar alertas | Editar `grafana/alerting/rules.yml` (regras), `policies.yml` (repetição) ou `templates.yml` (formato da mensagem) e executar o playbook do Grafana |
-| Novo node | Adicionar ao `inventory.yml` e executar os playbooks do node_exporter e do Prometheus. Os targets são gerados a partir do inventário |
+| Novo node | Adicionar ao `inventory.yml` e executar os playbooks do node_exporter e do Prometheus. Os targets são gerados a partir dos dois inventários |
 
 | Detalhe | Valor |
 | :--- | :--- |
 | Retenção do Prometheus | 15 dias ou 2 GB, o que vier primeiro, para proteger o cartão SD |
 | Plugins do Grafana | Apenas o Prometheus fica ativo. Os demais estão desligados em `grafana_disabled_plugins` para economizar RAM |
-| Limitação | O Grafana roda no control plane: se ele cair, nenhum alerta é enviado |
+| Limitação | O Grafana roda na placa monitor: se ela cair, nenhum alerta é enviado |
+| Cluster desligado | A monitor continua ligada e envia "Node down" de cada node, repetindo a cada 1h até o cluster voltar |

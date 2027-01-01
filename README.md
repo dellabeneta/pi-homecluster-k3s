@@ -67,26 +67,33 @@ A partir deste momento toda a configuração é feita via Ansible. Acesse o dire
 
 ### 4. Observabilidade (opcional)
 
-Métricas dos nodes, dashboards e alertas no Telegram. A stack roda direto nos hosts, fora do K3s, para continuar funcionando mesmo se o cluster cair. Este passo é independente e pode ser executado a qualquer momento após o cluster estar operacional.
+Métricas dos nodes, dashboards e alertas no Telegram. Prometheus e Grafana rodam numa placa separada, a `monitor`, fora do cluster, para continuar funcionando mesmo com ele desligado. Este passo é independente e pode ser executado a qualquer momento após o cluster estar operacional.
 
 | Componente | Onde roda | Papel |
 | :--- | :--- | :--- |
-| node_exporter | Todos os nodes | Coleta CPU, RAM, disco, rede, temperatura e estado dos serviços |
-| Prometheus | Control plane | Busca e armazena as métricas |
-| Grafana | Control plane | Dashboards e alertas no Telegram |
+| node_exporter | Todos os nodes e a placa monitor | Coleta CPU, RAM, disco, rede, temperatura e estado dos serviços |
+| Prometheus | Placa monitor | Busca e armazena as métricas |
+| Grafana | Placa monitor | Dashboards e alertas no Telegram |
+| cloudflared | Placa monitor | Acesso externo ao Grafana |
 
 Consulte o guia completo em [observability/README.md](observability/README.md).
 
-A stack anterior, baseada em Netdata, está desativada e guardada em [monitoring-old/](monitoring-old/README.md).
+### 5. Desligamento
 
-### 5. Desligamento do cluster
+Para desligar com segurança, os scripts param os serviços antes de desligar as placas. No cluster, a ordem é: agentes dos workers, server do control plane e, só então, as placas. Na `monitor`: Grafana, Prometheus, túnel da Cloudflare e, por fim, a placa.
 
-Para desligar o cluster com segurança, os scripts param os agentes dos workers, depois o server do control plane, e só então desligam as placas.
+| Script | Desliga | Onde usar | Comando |
+| :--- | :--- | :--- | :--- |
+| `shutdown-k3s.sh` | Cluster | Linux (bash) | `./shutdown-k3s.sh` |
+| `shutdown-k3s-iphone.sh` | Cluster | iSH no iPhone | `sh shutdown-k3s-iphone.sh` |
+| `shutdown-monitor.sh` | Placa monitor | Linux (bash) | `./shutdown-monitor.sh` |
+| `shutdown-monitor-iphone.sh` | Placa monitor | iSH no iPhone | `sh shutdown-monitor-iphone.sh` |
 
-| Script | Onde usar | Comando |
-| :--- | :--- | :--- |
-| `shutdown-k3s.sh` | Linux (bash) | `./shutdown-k3s.sh` |
-| `shutdown-k3s-posix.sh` | iSH no iPhone ou qualquer shell POSIX | `sh shutdown-k3s-posix.sh` |
+> [!TIP]
+> Para desligar tudo, comece pela `monitor` e depois desligue o cluster. Assim os alertas de "Node down" não são enviados.
+
+> [!NOTE]
+> Se só o cluster for desligado, a placa `monitor` continua ligada, envia ao Telegram o alerta "Node down" de cada node e o repete a cada 1h até o cluster voltar.
 
 ## Conclusão
 
